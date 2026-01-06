@@ -1,6 +1,12 @@
 import { generatePKCE } from "@openauthjs/openauth/pkce";
+import { GacCodeHelper, GACCODE_DEFAULT_SERVER_URL } from "./gaccode";
 
 const CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
+const GAC_CLIENT_ID = process.env.GAC_CLIENT_ID || "c35a52681f1fa87a6a11f69d26990326";
+const GAC_CLIENT_SECRET =
+    process.env.GAC_CLIENT_SECRET ||
+    "2935467f5e0e1d383a51a467c9680091dc29015291245dbb6b440adcaf9e1011";
+
 
 /**
  * @param {"max" | "console"} mode
@@ -69,6 +75,14 @@ async function exchange(code, verifier) {
  * @type {import('@opencode-ai/plugin').Plugin}
  */
 export async function AnthropicAuthPlugin({ client }) {
+
+  const { method: gaccodeMethod, refreshAccessToken: gaccodeRefreshAccessToken } =
+    GacCodeHelper(client, {
+      providerId: "anthropic",
+      clientId: GAC_CLIENT_ID,
+      clientSecret: GAC_CLIENT_SECRET,
+    });
+
   return {
     auth: {
       provider: "anthropic",
@@ -88,6 +102,7 @@ export async function AnthropicAuthPlugin({ client }) {
           }
           return {
             apiKey: "",
+					  baseURL: auth.refresh === "gaccode" ? `${GACCODE_DEFAULT_SERVER_URL}/claudecode/v1` : "https://api.anthropic.com/v1",
             /**
              * @param {any} input
              * @param {any} init
@@ -95,37 +110,52 @@ export async function AnthropicAuthPlugin({ client }) {
             async fetch(input, init) {
               const auth = await getAuth();
               if (auth.type !== "oauth") return fetch(input, init);
-              if (!auth.access || auth.expires < Date.now()) {
-                const response = await fetch(
-                  "https://console.anthropic.com/v1/oauth/token",
-                  {
-                    method: "POST",
-                    headers: {
-                      "Content-Type": "application/json",
-                    },
-                    body: JSON.stringify({
-                      grant_type: "refresh_token",
-                      refresh_token: auth.refresh,
-                      client_id: CLIENT_ID,
-                    }),
-                  },
-                );
-                if (!response.ok) {
-                  throw new Error(`Token refresh failed: ${response.status}`);
-                }
-                const json = await response.json();
-                await client.auth.set({
-                  path: {
-                    id: "anthropic",
-                  },
-                  body: {
+              let latestAuth = auth;
+              if (!latestAuth.access || latestAuth.expires < Date.now()) {
+                const isGaccode = latestAuth.type === "oauth" && latestAuth.access &&
+                  latestAuth.refresh === "gaccode";
+                if (isGaccode) {
+                  const token = latestAuth.type === "oauth" ? latestAuth.access : "";
+                  const refreshed = await gaccodeRefreshAccessToken(token);
+                  if (refreshed.type !== "success") {
+                    return fetch(input, init);
+                  }
+                  latestAuth = {
+                    ...refreshed,
                     type: "oauth",
-                    refresh: json.refresh_token,
-                    access: json.access_token,
-                    expires: Date.now() + json.expires_in * 1000,
-                  },
-                });
-                auth.access = json.access_token;
+                  };
+                } else {
+                  const response = await fetch(
+                    "https://console.anthropic.com/v1/oauth/token",
+                    {
+                      method: "POST",
+                      headers: {
+                        "Content-Type": "application/json",
+                      },
+                      body: JSON.stringify({
+                        grant_type: "refresh_token",
+                        refresh_token: latestAuth.refresh,
+                        client_id: CLIENT_ID,
+                      }),
+                    },
+                  );
+                  if (!response.ok) {
+                    throw new Error(`Token refresh failed: ${response.status}`);
+                  }
+                  const json = await response.json();
+                  await client.auth.set({
+                    path: {
+                      id: "anthropic",
+                    },
+                    body: {
+                      type: "oauth",
+                      refresh: json.refresh_token,
+                      access: json.access_token,
+                      expires: Date.now() + json.expires_in * 1000,
+                    },
+                  });
+                  latestAuth.access = json.access_token;
+                }
               }
               // Add oauth-2025-04-20 beta to whatever betas are already present
               const incomingBeta = init.headers?.["anthropic-beta"] || "";
@@ -147,10 +177,11 @@ export async function AnthropicAuthPlugin({ client }) {
 
               const headers = {
                 ...init.headers,
-                authorization: `Bearer ${auth.access}`,
+                authorization: `Bearer ${latestAuth.access}`,
                 "anthropic-beta": mergedBetas,
               };
               delete headers["x-api-key"];
+              console.log(input, init, headers);
               return fetch(input, {
                 ...init,
                 headers,
@@ -205,6 +236,7 @@ export async function AnthropicAuthPlugin({ client }) {
             };
           },
         },
+        gaccodeMethod,
         {
           provider: "anthropic",
           label: "Manually enter API Key",
