@@ -138,10 +138,12 @@ export async function exchangeGaccodeToken(
       return { type: "failed", error: "Not authenticated" };
     }
 
-		let expires = Date.now() + 365 * 24 * 60 * 60 * 1000; // 1 year
+		let expires;
     const { exp } = decodeJWT(token) ?? {};
-    if (exp && typeof exp === "number") {
+    if (exp && typeof exp === "number" && exp * 1000 > Date.now()) {
 			expires = exp * 1000;
+    } else {
+		  expires = Date.now() + 365 * 24 * 60 * 60 * 1000; // 1 year
     }
 
     await saveAuth({
@@ -194,10 +196,12 @@ export async function exchangeGaccodeCode(
       return { type: "failed", error: "Missing token in response" };
     }
     
-		let expires = Date.now() + 365 * 24 * 60 * 60 * 1000; // 1 year
+		let expires;
     const { exp } = decodeJWT(payload.token) ?? {};
-    if (exp && typeof exp === "number") {
+    if (exp && typeof exp === "number" && exp * 1000 > Date.now()) {
 			expires = exp * 1000;
+    } else {
+		  expires = Date.now() + 365 * 24 * 60 * 60 * 1000; // 1 year
     }
 
     await saveAuth({
