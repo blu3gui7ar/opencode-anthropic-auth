@@ -20,6 +20,7 @@ export interface GaccodeTokenExchangeSuccess {
   refresh: string;
   access: string;
   expires: number;
+  email?: string;
 }
 
 export interface GaccodeTokenExchangeFailure {
@@ -137,18 +138,24 @@ export async function exchangeGaccodeToken(
       return { type: "failed", error: "Not authenticated" };
     }
 
+		let expires = Date.now() + 365 * 24 * 60 * 60 * 1000; // 1 year
+    const { exp } = decodeJWT(token) ?? {};
+    if (exp && typeof exp === "number") {
+			expires = exp * 1000;
+    }
+
     await saveAuth({
       type: "oauth" as const,
       access: token,
       refresh: "gaccode",
-			expires: Date.now() + 365 * 24 * 60 * 60 * 1000, // 1 year
+			expires,
     });
 
     return {
       type: "success",
       access: token,
       refresh: "gaccode",
-      expires: Date.now() + 3600 * 1000,
+      expires,
     };
 
   } catch (error) {
@@ -186,19 +193,25 @@ export async function exchangeGaccodeCode(
     if (!payload.token) {
       return { type: "failed", error: "Missing token in response" };
     }
+    
+		let expires = Date.now() + 365 * 24 * 60 * 60 * 1000; // 1 year
+    const { exp } = decodeJWT(payload.token) ?? {};
+    if (exp && typeof exp === "number") {
+			expires = exp * 1000;
+    }
 
     await saveAuth({
       type: "oauth" as const,
       access: payload.token ?? "",
       refresh: "gaccode",
-			expires: Date.now() + 365 * 24 * 60 * 60 * 1000, // 1 year
+			expires,
     });
 
     return {
       type: "success",
       access: payload.token ?? "",
       refresh: "gaccode",
-			expires: Date.now() + 365 * 24 * 60 * 60 * 1000, // 1 year
+			expires,
     };
   } catch (error) {
     return {
